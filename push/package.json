@@ -1,0 +1,9 @@
+{
+  "name": "finance-cycle-push",
+  "private": true,
+  "type": "module",
+  "description": "Отправщик push-напоминаний приложения «Финансовый цикл» (GitHub Actions)",
+  "dependencies": {
+    "web-push": "^3.6.7"
+  }
+}
