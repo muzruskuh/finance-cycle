@@ -9,6 +9,10 @@ on:
         description: 'Отправить тестовый пуш всем подписчикам'
         type: boolean
         default: false
+      check:
+        description: 'Проверить ключи VAPID и шифрование (без отправки)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -37,6 +41,7 @@ jobs:
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
           VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
           FORCE_TEST: ${{ inputs.test && '1' || '' }}
+          VAPID_CHECK: ${{ inputs.check && '1' || '' }}
         run: node push/send.mjs
 
       - name: Commit sent log

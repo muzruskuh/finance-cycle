@@ -159,6 +159,27 @@ const hour = process.env.FORCE_HOUR !== undefined ? Number(process.env.FORCE_HOU
 const dry = process.env.DRY_RUN === '1';
 const forceTest = process.env.FORCE_TEST === '1' || process.env.FORCE_TEST === 'true';
 
+/* Диагностика (workflow_dispatch → check): приватный ключ VAPID соответствует публичному в приложении,
+   а payload шифруется для тестовой подписки. Ничего не отправляет и не пишет. */
+if (process.env.VAPID_CHECK === '1') {
+  const priv = process.env.VAPID_PRIVATE_KEY;
+  if (!priv) { console.error('VAPID_CHECK: VAPID_PRIVATE_KEY не задан'); process.exit(1); }
+  const crypto = await import('node:crypto');
+  const ecdh = crypto.createECDH('prime256v1');
+  ecdh.setPrivateKey(Buffer.from(priv, 'base64url'));
+  const derived = ecdh.getPublicKey().toString('base64url');
+  const match = derived === VAPID_PUBLIC_KEY;
+  console.log('VAPID ключи: приватный задан (длина ' + priv.length + '), публичный из приватного ' + derived.slice(0, 12) + '…, совпадает с ключом в приложении и отправщике: ' + (match ? 'ДА' : 'НЕТ'));
+  const webpush = (await import('web-push')).default;
+  webpush.setVapidDetails(process.env.VAPID_SUBJECT || DEFAULT_SUBJECT, VAPID_PUBLIC_KEY, priv);
+  const e2 = crypto.createECDH('prime256v1');
+  e2.generateKeys();
+  const fakeSub = { endpoint: 'https://example.invalid/push/test', keys: { p256dh: e2.getPublicKey().toString('base64url'), auth: crypto.randomBytes(16).toString('base64url') } };
+  const req = webpush.generateRequestDetails(fakeSub, JSON.stringify({ title: 'Тест', body: 'Проверка шифрования' }), { TTL: 60 });
+  console.log('Web Push: payload зашифрован (' + (req.body ? req.body.length : 0) + ' байт), VAPID-заголовок: ' + (req.headers.Authorization ? 'есть' : 'нет') + ', Content-Encoding: ' + (req.headers['Content-Encoding'] || req.headers['content-encoding'] || '—'));
+  process.exit(match ? 0 : 1);
+}
+
 const stateDoc = readJson('data/state.json', { done: {}, extra: [] });
 const done = (stateDoc && stateDoc.done && typeof stateDoc.done === 'object') ? stateDoc.done : {};
 const subsDoc = readJson('data/subs.json', { subscriptions: [] });
