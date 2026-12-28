@@ -305,6 +305,19 @@ ul,ol{padding:0;list-style:none}
 .fhint{font-size:12px;color:var(--muted);margin-top:6px;max-width:78ch;line-height:1.45}
 .link-out{color:var(--green-ink);font-weight:600;text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
 
+/* новая модель: НДФЛ-подсказка, таблица ожидаемых балансов */
+.tax-tip{padding:14px 20px;border-bottom:1px solid var(--line);background:#fffaf0}
+.tax-tip h3{font-size:14px;font-weight:700;margin-bottom:6px}
+.tax-tip ul{list-style:none;display:grid;gap:5px}
+.tax-tip li{font-size:13px;color:var(--ink-2);line-height:1.45;max-width:82ch}
+.tax-note{font-size:12px;color:var(--muted);margin-top:6px}
+.checks-table.months-table th,.checks-table.months-table td{padding:9px 8px}
+.checks-table.months-table th:first-child,.checks-table.months-table td:first-child{padding-left:20px}
+.checks-table.months-table th:not(:first-child),.checks-table.months-table td:not(:first-child){padding-left:8px;padding-right:8px}
+.checks-table.months-table tr.is-cur td{background:var(--green-soft);font-weight:600}
+.plan-line{font-size:13px;color:var(--ink-2);margin-top:10px;line-height:1.55}
+.chain-note{font-size:12px;color:var(--muted)}
+
 /* footer */
 .foot{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between;margin:26px 0 40px;padding-top:16px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted)}
 .foot-left{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}
@@ -532,91 +545,198 @@ const ui = { tab: 'feed', month: CYCLE_YM, attnAll: false };
    Счета и правило назначения взноса (850 000 ₽)
    ============================================================ */
 const LIMIT = 850000;
-/* По плану ТЗ порог 850 000 уже достигнут: ЗП1 — к 27.04.2027, ЗП2 — к 01.11.2027.
-   С этих дат взносы в счёт не идут (при каждом взносе всё равно проверяется и баланс). */
-const REACHED = { zp1: '2027-04-27', zp2: '2027-11-01' };
+const RATE_FIRST = 9.5;            // % годовых — первые периоды, начавшиеся до 01.02.2027 (ЗП1, ВТБ, ЗП2)
+const RATE_MAIN = 13;              // % годовых — все периоды с 01.02.2027 и далее (включая ЗП3)
+const RATE_SWITCH = '2027-02-01';  // граница ставок: если реальная ставка изменится, правится здесь
+const RECON_TOLERANCE = 2;         // допуск сверки, ±2%
+const PLAN_MONTHLY = 100000;       // месячный поток взносов: 45 000 + 5 000 + 45 000 + 5 000
+const PLAN_PARTS = [45000, 5000, 45000, 5000]; // порядок: до 10-го (45 000, 5 000), до 25-го (45 000, 5 000)
+
 const ACCOUNTS = [
-  { id: 'vtb', name: 'ВТБ', title: 'Накопительный «ВТБ»', initial: 823217.56, baseFrom: '2026-12-01', openedOn: '2026-12-01',
-    role: 'Внесено 31.12.2026. Не трогать до сделки — растёт только капитализацией.' },
-  { id: 'zp1', name: 'ЗП1', title: 'Накопительный «ЗП1»', initial: 425123.49, baseFrom: '2026-12-01', openedOn: '2026-12-01',
-    role: 'Старт 425 123,49 ₽. Принимает взносы, пока баланс после взноса ≤ 850 000 ₽.' },
-  { id: 'zp2', name: 'ЗП2', title: 'Накопительный «ЗП2»', initial: 142733, baseFrom: '2027-01-15', openedOn: '2027-01-15',
-    role: 'Открыт 15.01.2027, внесено 142 733 ₽ со вклада Альфы. Принимает взносы после «ЗП1».' },
-  { id: 'zp3', name: 'ЗП3', title: 'Накопительный «ЗП3»', initial: 0, baseFrom: '2027-11-01', openedOn: '2027-11-01',
-    role: 'Открывается ~01.11.2027. Принимает взносы после «ЗП2».' }
+  { id: 'vtb', name: 'ВТБ', title: 'Накопительный «ВТБ»', capDay: 26, openYM: '2026-12', initial: 823217.56, openDate: '2026-12-31', chain: false,
+    role: 'Внесено 31.12.2026. Не трогать до сделки — растёт только капитализацией (26-е число).' },
+  { id: 'zp1', name: 'ЗП1', title: 'Накопительный «ЗП1»', capDay: 26, openYM: '2026-12', initial: 425123.49, openDate: '2026-12-27', chain: true,
+    role: 'Старт 425 123,49 ₽ (первый период 27.12.2026 – 26.01.2027). Капитализация 26-го; принимает взносы, пока баланс ≤ 850 000 ₽.' },
+  { id: 'zp2', name: 'ЗП2', title: 'Накопительный «ЗП2»', capDay: 15, openYM: '2027-01', initial: 142733, openDate: '2027-01-15', chain: true,
+    role: 'Открыт 15.01.2027, внесено 142 733 ₽ со вклада Альфы. Капитализация 15-го; принимает взносы после «ЗП1».' },
+  { id: 'zp3', name: 'ЗП3', title: 'Накопительный «ЗП3»', capDay: 26, openYM: '2027-11', initial: 0, openDate: '2027-11-01', chain: true,
+    role: 'Открывается до 10.11.2027. Принимает ноябрьский и декабрьский взносы; капитализация 26-го.' }
 ];
-function allAccounts(){
-  const list = ACCOUNTS.slice();
-  for (const x of state.extra) {
-    if (ACCOUNTS.some(a => a.id === x.id)) continue;
-    list.push({ id: x.id, name: x.name, title: 'Накопительный «' + x.name + '»', initial: 0, baseFrom: '9999-12-31', openedOn: '2000-01-01', extra: true,
-      role: 'Открыт по триггеру 850 000 ₽. Принимает взносы после предыдущих счетов.' });
-  }
-  return list;
-}
-const nameOf = id => { const a = allAccounts().find(a => a.id === id); return a ? a.name : id.toUpperCase(); };
-function ensureExtra(id, name){
-  if (!state.extra.some(a => a.id === id)) state.extra.push({ id, name, createdOn: TODAY });
+
+const modelDaysInMonth = ym => { const p = ym.split('-').map(Number); return new Date(Date.UTC(p[0], p[1], 0)).getUTCDate(); };
+const monthShortY = ym => MONTHS_NOM[Number(ym.slice(5, 7)) - 1].slice(0, 3) + ' ' + ym.slice(0, 4);
+function ymRange(from, to){
+  const yf = from.slice(0, 4), yt = to.slice(0, 4);
+  const mf = MONTHS_NOM[Number(from.slice(5, 7)) - 1].slice(0, 3), mt = MONTHS_NOM[Number(to.slice(5, 7)) - 1].slice(0, 3);
+  if (from === to) return mf + ' ' + yf;
+  if (yf === yt) return mf + '–' + mt + ' ' + yf;
+  return mf + ' ' + yf + ' – ' + mt + ' ' + yt;
 }
 
-/* Балансы: стартовые суммы + отмеченные взносы. Проценты (капитализация) не считаются. */
-function computeBalances(opts){
-  opts = opts || {};
-  const beforeDateKey = opts.beforeDateKey || null;
-  const beforeSeq = (opts.beforeSeq === undefined || opts.beforeSeq === null) ? Infinity : opts.beforeSeq;
-  const dateRef = beforeDateKey || opts.asOf || TODAY;
-  const excludeKey = opts.excludeKey || null;
-  const includeAll = !!opts.allEntries;
-
-  const bal = {};
-  for (const a of allAccounts()) bal[a.id] = (a.initial && dateRef >= a.baseFrom) ? a.initial : 0;
-
-  const entries = [];
-  for (const key in state.done) {
-    if (key === excludeKey) continue;
-    const rec = state.done[key];
-    if (!rec || !rec.account || !rec.amount) continue;
-    entries.push({ acc: rec.account, amount: Number(rec.amount) || 0, date: rec.dateKey || '0000-00-00', seq: Number(rec.seq) || 0 });
-  }
-  entries.sort((x, y) => x.date === y.date ? x.seq - y.seq : (x.date < y.date ? -1 : 1));
-  for (const en of entries) {
-    if (!includeAll) {
-      if (beforeDateKey) {
-        if (en.date > beforeDateKey) continue;
-        if (en.date === beforeDateKey && en.seq >= beforeSeq) continue;
-      } else if (en.date > dateRef) continue;
+/* Единая модель начисления.
+   Проценты за период = баланс на начало периода × (ставка / 12).
+   Взнос, пришедший в месяце M, добавляется к балансу, но зарабатывает только со следующей
+   капитализации: база процентов месяца M = баланс на конец M−1 минус взносы, пришедшие в M−1.
+   Капитализация: ЗП1, ВТБ, ЗП3 — 26-е число; ЗП2 — 15-е. Ставка: RATE_FIRST до 01.02.2027
+   (первые периоды ЗП1, ВТБ и ЗП2), далее RATE_MAIN. Модель считается один раз при загрузке. */
+function buildModel(endYM){
+  const accounts = ACCOUNTS.map(a => Object.assign({ closedFrom: null }, a));
+  const byId = {}; accounts.forEach(a => byId[a.id] = a);
+  function firstCapYM(a){
+    let ym = a.openYM;
+    for (let i = 0; i < 36; i++) {
+      const day = Math.min(a.capDay, modelDaysInMonth(ym));
+      if (ym + '-' + pad2(day) > a.openDate) return ym;
+      ym = ymAdd(ym, 1);
     }
-    if (bal[en.acc] === undefined) bal[en.acc] = 0;
-    bal[en.acc] += en.amount;
+    return ym;
+  }
+  for (const a of accounts) a.firstCapYM = firstCapYM(a);
+  const chain = accounts.filter(a => a.chain).map(a => a.id);
+  const B = {}, Cprev = {}, opened = {}, byMonth = {};
+  for (const a of accounts) { B[a.id] = 0; Cprev[a.id] = 0; }
+  let n = 3, ym = '2026-12';
+  while (ym <= endYM) {
+    for (const a of accounts) if (a.openYM === ym && !opened[a.id]) { opened[a.id] = true; B[a.id] = a.initial; }
+    // счёт закрывается для новых взносов, если остаток на конец прошлого месяца + месячный план > 850 000
+    for (const id of chain) {
+      const a = byId[id];
+      if (a.closedFrom || !opened[id]) continue;
+      if (B[id] + PLAN_MONTHLY > LIMIT) a.closedFrom = ym;
+    }
+    // плановые взносы месяца: проверка на каждом взносе — после взноса баланс ≤ 850 000
+    const contrib = {}, alloc = [];
+    for (const amount of (ym >= '2027-01' ? PLAN_PARTS : [])) {
+      let target = null, after = 0;
+      for (const id of chain) {
+        const a = byId[id];
+        if (!opened[id]) continue;
+        if (a.closedFrom && a.closedFrom <= ym) continue;
+        const running = B[id] + (contrib[id] || 0);
+        if (running + amount <= LIMIT + 0.005) { target = id; after = running + amount; break; }
+      }
+      if (!target) {
+        n += 1;
+        const id = 'zp' + n, name = 'ЗП' + n;
+        const na = { id: id, name: name, title: 'Накопительный «' + name + '»', capDay: 26, openYM: ym, initial: 0, openDate: ym + '-01', chain: true, extra: true, closedFrom: null };
+        na.firstCapYM = firstCapYM(na);
+        accounts.push(na); byId[id] = na; chain.push(id); opened[id] = true; B[id] = 0; Cprev[id] = 0;
+        target = id; after = amount;
+      }
+      contrib[target] = (contrib[target] || 0) + amount;
+      alloc.push({ account: target, amount: amount, after: after });
+    }
+    // проценты и остатки на конец месяца
+    const interest = {};
+    for (const a of accounts) {
+      if (!opened[a.id]) continue;
+      let I = 0;
+      if (ym >= a.firstCapYM) {
+        const base = B[a.id] - Cprev[a.id];
+        const rate = (ym === a.firstCapYM && a.openDate < RATE_SWITCH) ? RATE_FIRST : RATE_MAIN;
+        I = base * rate / 1200;
+      }
+      interest[a.id] = I;
+      B[a.id] = B[a.id] + I + (contrib[a.id] || 0);
+    }
+    const balances = {};
+    for (const a of accounts) if (opened[a.id]) balances[a.id] = B[a.id];
+    byMonth[ym] = { balances: balances, interest: interest, contributions: contrib, alloc: alloc };
+    for (const a of accounts) Cprev[a.id] = contrib[a.id] || 0;
+    ym = ymAdd(ym, 1);
+  }
+  return { accounts: accounts, chain: chain, byMonth: byMonth, byId: byId };
+}
+const MODEL = buildModel('2032-12');
+
+/* Счета для показа: четыре базовых + открытые к сегодняшнему дню счета из модели (ЗП4 и далее). */
+function allAccounts(){
+  return MODEL.accounts.filter(a => !a.extra || a.openDate <= TODAY);
+}
+function modelAccount(id){ return MODEL.byId[id] || null; }
+function nameOf(id){ const a = MODEL.byId[id]; return a ? a.name : id.toUpperCase(); }
+
+/* Ожидаемый баланс счёта на дату: остаток прошлого месяца + капитализация этого месяца
+   (если её дата уже прошла) + взносы этого месяца, пришедшие к дате. */
+function balanceAtDate(dateStr, id){
+  const a = MODEL.byId[id];
+  if (!a) return 0;
+  const ym = dateStr.slice(0, 7);
+  if (ym < '2027-01') return (id === 'vtb' || id === 'zp1') ? a.initial : 0; // декабрь 2026: стартовые суммы
+  if (dateStr < a.openDate) return 0;
+  const prevYM = ymAdd(ym, -1);
+  let bal;
+  if (prevYM < a.openYM) bal = a.initial;
+  else if (prevYM < '2027-01') bal = a.initial;
+  else bal = (MODEL.byMonth[prevYM] && MODEL.byMonth[prevYM].balances[id]) || 0;
+  const md = MODEL.byMonth[ym];
+  if (!md) return bal;
+  if (md.interest[id] && ym >= a.firstCapYM) {
+    const capDate = ym + '-' + pad2(Math.min(a.capDay, modelDaysInMonth(ym)));
+    if (dateStr >= capDate) bal += md.interest[id];
+  }
+  if (md.alloc && md.alloc.length) {
+    for (let i = 0; i < md.alloc.length; i++) {
+      const part = md.alloc[i];
+      if (part.account !== id) continue;
+      if (dateStr >= ym + '-' + pad2(i < 2 ? 10 : 25)) bal += part.amount;
+    }
   }
   return bal;
 }
-
-/* Правило: взнос → в ЗП1, если после взноса баланс ≤ 850 000; иначе в ЗП2 (аналогично); иначе в ЗП3 и далее. */
-function allocate(amount, dateKey, seq, excludeKey){
-  const balances = computeBalances({ beforeDateKey: dateKey, beforeSeq: seq, excludeKey });
-  const accs = allAccounts().filter(a => a.id !== 'vtb');
-  for (const a of accs) {
-    if (dateKey < a.openedOn) continue;
-    const reached = REACHED[a.id];
-    if (reached && dateKey >= reached) continue;
-    const cur = balances[a.id] || 0;
-    if (cur + amount <= LIMIT + 0.005) return { id: a.id, name: a.name, after: cur + amount, needsNew: false };
-  }
-  let n = accs.length + 1;
-  while (accs.some(a => a.id === 'zp' + n)) n++;
-  return { id: 'zp' + n, name: 'ЗП' + n, after: amount, needsNew: true };
-}
-
-/* Балансы для показа: всё отмеченное + стартовые суммы (ЗП2 показываем как план до 15.01.2027). */
-function displayBalances(){
-  const bal = computeBalances({ asOf: TODAY, allEntries: true });
-  for (const a of ACCOUNTS) if (a.initial && TODAY < a.baseFrom) bal[a.id] = a.initial;
+function currentBalances(){
+  const bal = {};
+  for (const id of ['vtb', 'zp1', 'zp2', 'zp3']) bal[id] = balanceAtDate(TODAY, id);
+  for (const a of MODEL.accounts) if (a.extra && a.openDate <= TODAY) bal[a.id] = balanceAtDate(TODAY, a.id);
   return bal;
 }
-function totalOnAccounts(){
-  const bal = computeBalances({ asOf: TODAY, allEntries: true });
+function totalCurrent(){
+  const bal = currentBalances();
   return Object.keys(bal).reduce((s, k) => s + bal[k], 0);
+}
+
+/* Куда модель направляет конкретный плановый взнос события (side1/transfer1 — до 10-го, side2/transfer2 — до 25-го). */
+function allocPartIndex(e){
+  if (e.kind === 'contribution') return e.key.indexOf('side1-') === 0 ? 0 : 2;
+  if (e.kind === 'transfer') return e.key.indexOf('transfer1-') === 0 ? 1 : 3;
+  return -1;
+}
+function planAllocation(e){
+  const idx = allocPartIndex(e);
+  const md = e.ym ? MODEL.byMonth[e.ym] : null;
+  if (idx < 0 || !md || !md.alloc || !md.alloc[idx]) return null;
+  const part = md.alloc[idx];
+  return { id: part.account, name: nameOf(part.account), after: part.after, amount: part.amount };
+}
+/* Ближайший плановый взнос такого размера (для подсказки на вкладке «Счета»). */
+function nextPlanAllocation(amount){
+  const idxs = amount === 45000 ? [0, 2] : [1, 3];
+  let ym = TODAY_YM < '2027-01' ? '2027-01' : TODAY_YM;
+  for (let i = 0; i < 72; i++) {
+    const md = MODEL.byMonth[ym];
+    if (md && md.alloc && md.alloc.length) {
+      for (const k of idxs) {
+        const part = md.alloc[k];
+        if (!part) continue;
+        const partDate = ym + '-' + pad2(k < 2 ? 10 : 25);
+        if (partDate >= TODAY) return { name: nameOf(part.account), ym: ym, after: part.after, amount: amount };
+      }
+    }
+    ym = ymAdd(ym, 1);
+  }
+  return null;
+}
+/* Группы месяцев по счёту-получателю потока взносов. */
+function planGroups(){
+  const groups = [];
+  for (const ym of Object.keys(MODEL.byMonth).sort()) {
+    const md = MODEL.byMonth[ym];
+    if (!md.alloc || !md.alloc.length) continue;
+    const target = md.alloc[0].account;
+    const last = groups[groups.length - 1];
+    if (last && last.target === target) last.to = ym; else groups.push({ target: target, from: ym, to: ym });
+  }
+  return groups;
 }
 
 /* ============================================================
@@ -662,7 +782,12 @@ function monthEvents(ym){
   return list;
 }
 
-const RECON_DEFAULT_DESC = 'Внесите фактическую сумму всех счетов. Отклонение ±2–3% — норма (ставки плавающие). Больше — разбираться: обычно забытый взнос или снятие до капитализации.';
+const RECON_DEFAULT_DESC = 'Внесите фактическую сумму всех счетов. Допуск ±2% (ставки плавающие). Если факт ниже ожиданий — проверьте пропущенный взнос или снятие до капитализации.';
+
+const NEXT_EXTRA = MODEL.accounts.find(a => a.extra);
+const NEXT_EXTRA_HINT = NEXT_EXTRA
+  ? ('следующий счёт — «' + NEXT_EXTRA.name + '», по модели ~' + MONTHS_NOM[Number(NEXT_EXTRA.openYM.slice(5, 7)) - 1] + ' ' + NEXT_EXTRA.openYM.slice(0, 4))
+  : 'следующий счёт откроется по триггеру 850';
 
 const YEAR_EVENTS = [
   { key: 'vtb-rollover', scope: 'year', date: '2026-12-31', notifyFrom: '2026-12-25', type: 'action', kind: 'vtb', seq: 1,
@@ -676,22 +801,22 @@ const YEAR_EVENTS = [
     steps: ['Закрыть вклад Альфы (после автопродления)', 'Открыть накопительный счёт «ЗП2»', 'Перевести 142 733 ₽ на «ЗП2»'] },
   { key: 'zp1-reached', scope: 'year', date: '2027-04-27', notifyFrom: '2027-04-20', type: 'trigger', seq: 3, approx: true,
     title: 'Триггер 850: «ЗП1» заполнен',
-    desc: 'После взносов и капитализации на «ЗП1» станет ≥ 850 000 ₽. Апрельский взнос — последний в «ЗП1»; с мая поток идёт в «ЗП2». Приложение уже направляет новые взносы туда.' },
-  { key: 'sverka-mortgage', scope: 'year', date: '2027-06-27', notifyFrom: '2027-06-20', type: 'reconciliation', target: 2097700, seq: 4,
+    desc: 'На 26.04 «ЗП1» = 845 828 ₽. Майский взнос уже идёт в «ЗП2»: капитализация 26.05 выведет «ЗП1» за 850 000 ₽. Апрельский взнос — последний в «ЗП1».' },
+  { key: 'sverka-mortgage', scope: 'year', date: '2027-06-27', notifyFrom: '2027-06-20', type: 'reconciliation', target: 2089000, seq: 4,
     title: 'Сверка: взнос 2 000 000 ₽ собран',
-    desc: 'Сумма всех счетов ≈ 2 097 700 ₽. Если сходится — взнос 2 000 000 ₽ собран, подавайте заявку на ипотеку.' },
+    desc: 'Сверка 27.06.2027: сумма всех счетов ≈ 2 089 000 ₽ (запас ~89 000 ₽). Взнос 2 000 000 ₽ собран → подача заявки на ипотеку.' },
   { key: 'deal', scope: 'year', date: '2027-07-26', due: '2027-07-31', notifyFrom: '2027-07-20', type: 'deal', seq: 5, chipLabel: '26–31',
     title: 'Окно сделки: 26–31 июля',
-    desc: 'Снятие со счетов — только после капитализации 26.07. К сделке ≈ 2 219 000 ₽ (запас ~219 000 ₽).',
-    hint: 'Если сделка не состоялась — ничего не менять, цикл продолжается. Следить только за триггером 850 (следующий счёт ~ февраль 2028).' },
-  { key: 'chk-2027-04-30', scope: 'year', date: '2027-04-30', notifyFrom: '2027-04-25', type: 'reconciliation', target: 1857000, seq: 6, checkpoint: true },
-  { key: 'chk-2027-06-30', scope: 'year', date: '2027-06-30', notifyFrom: '2027-06-25', type: 'reconciliation', target: 2098000, seq: 7, checkpoint: true, note: '← взнос готов' },
-  { key: 'chk-2027-07-31', scope: 'year', date: '2027-07-31', notifyFrom: '2027-07-26', type: 'reconciliation', target: 2219000, seq: 8, checkpoint: true, note: '← сделка (если состоялась — стоп)' },
-  { key: 'chk-2027-09-30', scope: 'year', date: '2027-09-30', notifyFrom: '2027-09-25', type: 'reconciliation', target: 2469000, seq: 9, checkpoint: true },
-  { key: 'zp3-open', scope: 'year', date: '2027-11-01', notifyFrom: '2027-10-25', type: 'action', kind: 'open-zp3', seq: 10, approx: true,
-    title: 'Триггер 850: откройте счёт «ЗП3»',
-    desc: '«ЗП2» + следующий взнос > 850 000 ₽. Откройте «ЗП3» в начале ноября — ноябрьский взнос уже идёт туда.' },
-  { key: 'chk-2027-12-31', scope: 'year', date: '2027-12-31', notifyFrom: '2027-12-26', type: 'reconciliation', target: 2853000, seq: 11, checkpoint: true }
+    desc: 'Снятие со счетов — только после капитализации 26.06 (или 26.07, если сделка в конце июля). К сделке ≈ 2 211 000 ₽ (запас ~211 000 ₽).',
+    hint: 'Если сделка не состоялась — ничего не менять, цикл продолжается. Следить только за триггером 850 (' + NEXT_EXTRA_HINT + ').' },
+  { key: 'chk-2027-04-30', scope: 'year', date: '2027-04-30', notifyFrom: '2027-04-25', type: 'reconciliation', target: 1850000, seq: 6, checkpoint: true },
+  { key: 'chk-2027-06-30', scope: 'year', date: '2027-06-30', notifyFrom: '2027-06-25', type: 'reconciliation', target: 2089000, seq: 7, checkpoint: true, note: '← взнос 2 000 000 ₽ собран (запас ~89 000)' },
+  { key: 'chk-2027-07-31', scope: 'year', date: '2027-07-31', notifyFrom: '2027-07-26', type: 'reconciliation', target: 2211000, seq: 8, checkpoint: true, note: '← окно сделки' },
+  { key: 'chk-2027-09-30', scope: 'year', date: '2027-09-30', notifyFrom: '2027-09-25', type: 'reconciliation', target: 2458000, seq: 9, checkpoint: true },
+  { key: 'zp3-open', scope: 'year', date: '2027-11-10', notifyFrom: '2027-11-01', type: 'action', kind: 'open-zp3', seq: 10,
+    title: 'Триггер 850: откройте счёт «ЗП3» до 10 ноября',
+    desc: 'На 15.11 «ЗП2» = 775 000 ₽: ноябрьский взнос вывел бы баланс за 850 000 ₽. Откройте «ЗП3» до 10.11.2027 — ноябрьский и декабрьский взносы идут в «ЗП3».' },
+  { key: 'chk-2027-12-31', scope: 'year', date: '2027-12-31', notifyFrom: '2027-12-26', type: 'reconciliation', target: 2838000, seq: 11, checkpoint: true }
 ].sort((a, b) => a.date === b.date ? a.seq - b.seq : (a.date < b.date ? -1 : 1));
 
 const CHECKPOINTS = YEAR_EVENTS.filter(e => e.checkpoint);
@@ -834,28 +959,21 @@ function checkHtml(e){
   return `<label class="check${done ? ' is-on' : ''}" title="${done ? 'Снять отметку — напоминание вернётся' : 'Отметить выполненным — напоминание снимется'}"><input type="checkbox" data-check="${e.key}"${done ? ' checked' : ''} aria-label="Отметить «${t}» выполненным"><span class="check-text">${done ? 'Выполнено' : 'Отметить'}</span></label>`;
 }
 
-/* Строка «куда идёт взнос» по правилу 850 000 ₽ */
+/* Строка «куда идёт взнос» по правилу 850 000 ₽ (по модели) */
 function allocLineHtml(e){
-  let amount = null;
-  if (e.kind === 'contribution') amount = e.amount;
-  else if (e.kind === 'transfer') amount = e.savingsAmount;
+  const amount = e.kind === 'contribution' ? e.amount : (e.kind === 'transfer' ? e.savingsAmount : null);
   if (amount == null) return '';
-
+  const alloc = planAllocation(e);
+  if (!alloc) return '';
   const rec = state.done[e.key];
-  let alloc;
-  if (rec && rec.account) alloc = { id: rec.account, name: rec.name || nameOf(rec.account), actual: true, needsNew: false };
-  else alloc = allocate(amount, e.date, e.seq, e.key);
-
   const acc = `<span class="alloc-acc">${esc(alloc.name)}</span>`;
-  const stateText = alloc.actual
+  const stateText = rec
     ? ` <span class="alloc-note">взнос ${rub0(amount)} зачислен</span>`
-    : (alloc.needsNew ? ' <span class="alloc-note">нужен новый счёт — откроем при отметке</span>' : ` <span class="alloc-note">после взноса ${rub0(alloc.after)} ≤ 850 000 ₽</span>`);
-  const cls = 'alloc' + ((alloc.needsNew && !alloc.actual) ? ' new' : '');
-
+    : ` <span class="alloc-note">после взноса ${rub0(alloc.after)} ≤ 850 000 ₽</span>`;
   if (e.kind === 'transfer') {
-    return `<div class="${cls}"><span class="alloc-arrow">→</span> 5 000 ₽ на накопительный: ${acc}${stateText} <span class="alloc-sep">·</span> 10 000 ₽ — на карту Сбера</div>`;
+    return `<div class="alloc"><span class="alloc-arrow">→</span> 5 000 ₽ на накопительный: ${acc}${stateText} <span class="alloc-sep">·</span> 10 000 ₽ — на карту Сбера</div>`;
   }
-  return `<div class="${cls}"><span class="alloc-arrow">→</span> ${acc}${stateText}</div>`;
+  return `<div class="alloc"><span class="alloc-arrow">→</span> ${acc}${stateText}</div>`;
 }
 
 function controlResultHtml(e, rec){
@@ -869,13 +987,18 @@ function controlResultHtml(e, rec){
   return `<div class="result result-ok"><b>Траты: ${rub(spend)}</b> · порог ${rub0(e.threshold)} выполнен${tail}.</div>`;
 }
 function reconDeviation(rec, target){ return ((Number(rec.actual) - target) / target) * 100; }
+function reconVerdict(dev){
+  if (Math.abs(dev) <= RECON_TOLERANCE + 0.0001) return { ok: true, text: 'В пределах ±2% — норма (ставки плавающие).' };
+  if (dev < 0) return { ok: false, text: 'Ниже ожиданий более чем на 2%: проверьте пропущенный взнос или снятие до капитализации.' };
+  return { ok: false, text: 'Выше ожиданий более чем на 2%: проверьте, все ли снятия и переводы учтены.' };
+}
 function reconResultHtml(e, rec){
   const dev = reconDeviation(rec, e.target);
   const abs = Math.abs(dev);
-  const ok = abs <= 3.0001;
+  const v = reconVerdict(dev);
   const sign = dev > 0.0001 ? '+' : (dev < -0.0001 ? '−' : '');
   const pct = sign + abs.toFixed(1).replace('.', ',') + '%';
-  return `<div class="result ${ok ? 'result-ok' : 'result-warn'}"><b>Введено: ${rub(Number(rec.actual))}</b> · контрольная сумма ${rub0(e.target)} · отклонение <b>${pct}</b>.<br>${ok ? 'В пределах ±2–3% — норма (ставки плавающие).' : 'Больше ±3% — разберитесь: обычно забытый взнос или снятие до капитализации.'}</div>`;
+  return `<div class="result ${v.ok ? 'result-ok' : 'result-warn'}"><b>Введено: ${rub(Number(rec.actual))}</b> · контрольная сумма ${rub0(e.target)} · отклонение <b>${pct}</b>.<br>${v.text}</div>`;
 }
 
 function controlFormHtml(e){
@@ -1107,6 +1230,17 @@ function stoppedHtml(){
   return `<div class="stopped"><span class="ok-mark" aria-hidden="true">${ICON_CHECK}</span><b>Сделка состоялась — цикл остановлен</b><p>Дальнейшие напоминания и сверки отключены. Если сделка сорвалась, верните цикл — все отметки и расчёт взносов сохранятся.</p><button class="btn btn-ghost btn-s" type="button" data-act="undo" data-key="deal">Вернуть цикл</button></div>`;
 }
 
+function taxTipHtml(){
+  return `<div class="tax-tip" role="note">
+    <h3>НДФЛ на проценты за 2027 год</h3>
+    <ul>
+      <li><b>Если сделка в июне:</b> проценты за 2027 ≈ 98 000 ₽ — ниже необлагаемого лимита (1 000 000 × максимальная ключевая ставка на 1-е число каждого месяца года), налога, скорее всего, не будет.</li>
+      <li><b>Если сделки не было:</b> проценты за 2027 ≈ 247 000 ₽. При ключевой ставке 14–16% лимит 140 000–160 000 ₽; НДФЛ 13% с превышения ≈ 12 000–14 000 ₽ — уплата в 2028 году по уведомлению.</li>
+    </ul>
+    <p class="tax-note">Подсказка показывается с 01.12.2027, когда факт по процентам известен. Суммы ориентировочные.</p>
+  </div>`;
+}
+
 function renderFeed(){
   const el = document.getElementById('panel-feed');
   const ym = ui.month;
@@ -1127,9 +1261,10 @@ function renderFeed(){
     <button class="icon-btn" type="button" data-act="month-next" aria-label="Следующий месяц">›</button>
   </div>`;
 
+  const taxTip = (ym >= '2027-12') ? taxTipHtml() : '';
   let body;
   if (stopped) {
-    body = stoppedHtml();
+    body = stoppedHtml() + taxTip;
   } else if (!evs.length) {
     body = `<div class="empty"><b>В ${MONTHS_GEN[m - 1]} месячного цикла нет</b>Цикл стартует в январе 2027 года — первое событие, 31.12.2026, находится во вкладке «Год».</div>`;
   } else {
@@ -1139,7 +1274,7 @@ function renderFeed(){
     ? '<div class="feed-note">Цикл месяца стартует в январе 2027. Первое событие — 31.12.2026 во вкладке «Год».</div>'
     : '';
 
-  el.innerHTML = `<div class="sheet">${bar}${note}${body}</div>`;
+  el.innerHTML = `<div class="sheet">${bar}${stopped ? '' : taxTip}${note}${body}</div>`;
 }
 
 function renderYear(){
@@ -1158,15 +1293,15 @@ function renderYear(){
     let devCell = '<span class="muted">—</span>';
     if (has) {
       const dev = reconDeviation(rec, e.target);
-      const ok = Math.abs(dev) <= 3.0001;
+      const v = reconVerdict(dev);
       const sign = dev > 0.0001 ? '+' : (dev < -0.0001 ? '−' : '');
-      devCell = `<span class="badge ${ok ? 'badge-ok' : 'badge-warn'}">${sign}${Math.abs(dev).toFixed(1).replace('.', ',')}%</span>`;
+      devCell = `<span class="badge ${v.ok ? 'badge-ok' : 'badge-warn'}">${sign}${Math.abs(dev).toFixed(1).replace('.', ',')}%</span>`;
     }
     return `<tr data-act="goto" data-key="${e.key}" tabindex="0" title="Открыть сверку"><td>${dateShortY(e.date)}</td><td class="num">${rub0(e.target)}</td><td class="num">${has ? rub(Number(rec.actual)) : '<span class="muted">—</span>'}</td><td class="num">${devCell}</td></tr>`;
   }).join('');
 
   const table = `<div class="sheet"><div class="table-wrap"><table class="checks-table">
-    <caption>Отклонение ±2–3% — норма (ставки плавающие). Больше — разбираться: обычно забытый взнос или снятие до капитализации. Нажмите на строку, чтобы открыть сверку.</caption>
+    <caption>Допуск ±2% (ставки плавающие). Если факт ниже ожиданий — проверьте пропущенный взнос или снятие до капитализации. Нажмите на строку, чтобы открыть сверку.</caption>
     <thead><tr><th>Дата</th><th class="num">Контрольная сумма</th><th class="num">Факт</th><th class="num">Отклонение</th></tr></thead>
     <tbody>${rows}</tbody>
   </table></div></div>`;
@@ -1190,70 +1325,109 @@ function accStatusChip(a){
   if (a.id === 'vtb') return TODAY < '2026-12-31'
     ? { text: 'вклад · переоформить 31.12.2026', cls: 'chip-locked' }
     : { text: 'не трогать до сделки', cls: 'chip-locked' };
-  if (a.id === 'zp2' && TODAY < '2027-01-15') return { text: 'откроется 15.01.2027', cls: 'chip-soon' };
-  if (a.id === 'zp3' && TODAY < '2027-11-01') return { text: 'откроется ~01.11.2027', cls: 'chip-soon' };
-  const reached = REACHED[a.id];
-  if (reached && TODAY >= reached) return { text: 'порог 850 000 достигнут', cls: 'chip-locked' };
+  if (TODAY < a.openDate && a.id !== 'vtb' && a.id !== 'zp1') {
+    if (a.id === 'zp2') return { text: 'откроется 15.01.2027', cls: 'chip-soon' };
+    if (a.id === 'zp3') return { text: 'откроется до 10.11.2027', cls: 'chip-soon' };
+    return { text: 'откроется ' + dateShortY(a.openDate), cls: 'chip-soon' };
+  }
+  if (a.closedFrom && TODAY_YM >= a.closedFrom) {
+    const nextId = MODEL.chain[MODEL.chain.indexOf(a.id) + 1];
+    return { text: 'взносы → в «' + nameOf(nextId) + '» с ' + MONTHS_GEN[Number(a.closedFrom.slice(5, 7)) - 1] + ' ' + a.closedFrom.slice(0, 4), cls: 'chip-locked' };
+  }
   return { text: 'принимает взносы', cls: '' };
+}
+
+const EXPECTED_COLS = [
+  { id: 'zp1', label: 'ЗП1' }, { id: 'vtb', label: 'ВТБ' }, { id: 'zp2', label: 'ЗП2' }, { id: 'zp3', label: 'ЗП3' }
+];
+function expectedMonthsTableHtml(){
+  const rows = [];
+  for (let m = 1; m <= 12; m++) {
+    const ym = '2027-' + pad2(m);
+    const md = MODEL.byMonth[ym];
+    if (!md) continue;
+    const b = md.balances;
+    const total = EXPECTED_COLS.reduce((s, c) => s + (b[c.id] || 0), 0);
+    const cells = EXPECTED_COLS.map(c => `<td class="num">${(c.id in b) ? rub0(b[c.id]) : '<span class="muted">—</span>'}</td>`).join('');
+    rows.push(`<tr${ym === TODAY_YM ? ' class="is-cur"' : ''}><td>${monthShortY(ym)}</td>${cells}<td class="num"><b>${rub0(total)}</b></td></tr>`);
+  }
+  return `<div class="block">
+    <h3>Ожидаемые балансы на конец месяца</h3>
+    <p class="block-sub">Модель начисления: проценты за период = баланс на начало периода × (ставка / 12); взнос начинает работать со следующей капитализации. Ставка 9,5% — до 01.02.2027 (первые периоды ЗП1, ВТБ, ЗП2), далее 13%. Капитализация: ЗП1 и ВТБ — 26-е, ЗП2 — 15-е, ЗП3 — 26-е. Суммы на конец месяца, ₽.</p>
+    <div class="table-wrap"><table class="checks-table months-table">
+      <thead><tr><th>Месяц</th>${EXPECTED_COLS.map(c => `<th class="num">${c.label}</th>`).join('')}<th class="num">Итого</th></tr></thead>
+      <tbody>${rows.join('')}</tbody>
+    </table></div>
+  </div>`;
 }
 
 function renderAccounts(){
   const el = document.getElementById('panel-accounts');
-  const bal = displayBalances();
-  const total = totalOnAccounts();
+  const total = totalCurrent();
 
   let lastRecon = null;
   for (const e of YEAR_EVENTS) {
     if (e.type !== 'reconciliation') continue;
     const rec = state.done[e.key];
-    if (rec && rec.actual !== undefined && (!lastRecon || e.date > lastRecon.e.date)) lastRecon = { e, rec };
+    if (rec && rec.actual !== undefined && (!lastRecon || e.date > lastRecon.e.date)) lastRecon = { e: e, rec: rec };
   }
   let lastHtml = '';
   if (lastRecon) {
     const dev = reconDeviation(lastRecon.rec, lastRecon.e.target);
-    const ok = Math.abs(dev) <= 3.0001;
+    const v = reconVerdict(dev);
     const sign = dev > 0.0001 ? '+' : (dev < -0.0001 ? '−' : '');
-    lastHtml = `<div class="acc-last">Последняя сверка: ${dateShortY(lastRecon.e.date)} — ${rub(Number(lastRecon.rec.actual))} · ${ok ? 'в норме' : 'нужно разобраться'}, отклонение ${sign}${Math.abs(dev).toFixed(1).replace('.', ',')}%</div>`;
+    lastHtml = `<div class="acc-last">Последняя сверка: ${dateShortY(lastRecon.e.date)} — ${rub(Number(lastRecon.rec.actual))} · ${v.ok ? 'в норме' : 'нужно разобраться'}, отклонение ${sign}${Math.abs(dev).toFixed(1).replace('.', ',')}%</div>`;
   }
 
   const cards = allAccounts().map(a => {
     const chip = accStatusChip(a);
-    const value = bal[a.id] || 0;
+    const value = balanceAtDate(TODAY, a.id);
+    const active = TODAY >= a.openDate || a.id === 'vtb' || a.id === 'zp1'; // в декабре 2026 стартовые суммы уже лежат
     let prog = '';
-    if (a.id !== 'vtb') {
+    if (a.id !== 'vtb' && active) {
       const pct = Math.max(0, Math.min(100, value / LIMIT * 100));
-      const full = value >= LIMIT - 0.005;
-      prog = `<div class="acc-prog${full ? ' is-full' : ''}"><div class="acc-prog-bar" role="progressbar" aria-label="Заполнение счёта ${esc(a.name)} до 850 000 ₽" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><div class="acc-prog-fill" style="width:${pct.toFixed(1)}%"></div></div><div class="acc-prog-text">${rub0(value)} из 850 000 ₽ · ${Math.round(pct)}%</div></div>`;
+      const closed = a.closedFrom && TODAY_YM >= a.closedFrom;
+      prog = `<div class="acc-prog${closed || value >= LIMIT - 0.005 ? ' is-full' : ''}"><div class="acc-prog-bar" role="progressbar" aria-label="Заполнение счёта ${esc(a.name)} до 850 000 ₽" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><div class="acc-prog-fill" style="width:${pct.toFixed(1)}%"></div></div><div class="acc-prog-text">${rub0(value)} из 850 000 ₽ · ${Math.round(pct)}%</div></div>`;
     }
-    return `<div class="acc-card"><div class="acc-top"><span class="acc-name">${esc(a.title)}</span><span class="acc-chip ${chip.cls}">${chip.text}</span></div><div class="acc-bal">${rubSmart(value)}</div><div class="acc-role">${esc(a.role)}</div>${prog}</div>`;
+    return `<div class="acc-card"><div class="acc-top"><span class="acc-name">${esc(a.title)}</span><span class="acc-chip ${chip.cls}">${chip.text}</span></div><div class="acc-bal">${active ? rubSmart(value) : '—'}</div><div class="acc-role">${esc(a.role)}</div>${prog}</div>`;
   }).join('');
 
-  const alloc45 = allocate(45000, TODAY, 990, null);
-  const alloc5 = allocate(5000, TODAY, 991, null);
-  const fmtAlloc = al => `<b>${esc(al.name)}</b>${al.needsNew ? ' <span class="chain-note">(нужен новый счёт)</span>' : ''}`;
+  const p45 = nextPlanAllocation(45000);
+  const p5 = nextPlanAllocation(5000);
+  const fmtPlan = al => al ? `<b>«${esc(al.name)}»</b> <span class="alloc-note">· ${monthShortY(al.ym)}</span>` : '—';
+  const groupsLine = planGroups().slice(0, 6).map(g => `${ymRange(g.from, g.to)} → <b>«${esc(nameOf(g.target))}»</b>`).join(' · ');
+  const checkpointsLine = CHECKPOINTS.map(e => `${dateShort(e.date)} ≈ ${rub0(e.target)}`).join(' · ');
 
   const rulesHtml = PROTECTION_RULES.map(r => `<div class="rule"><span class="rule-ic" aria-hidden="true">!</span><span>${r}</span></div>`).join('');
 
   el.innerHTML = `<div class="sheet">
     <div class="acc-summary">
       <div class="acc-sum-main">
-        <span class="acc-sum-label">На счетах по отметкам, без процентов</span>
+        <span class="acc-sum-label">Ожидаемые балансы на сегодня, с капитализацией</span>
         <span class="acc-total">${rubSmart(total)}</span>
       </div>
-      <p class="acc-note">Стартовые суммы и отмеченные взносы. Капитализация в расчёт не входит: проценты прибавляются 15-го («ЗП2») и 26-го («ЗП1»), фактические суммы фиксируйте в сверках.</p>
+      <p class="acc-note">Модель начисления: проценты за период = баланс на начало периода × (ставка / 12); взнос начинает работать со следующей капитализации. Ставка 9,5% — до 01.02.2027 (первые периоды ЗП1, ВТБ и ЗП2), далее 13%. Фактические суммы фиксируйте в сверках — допуск ±2%.</p>
       ${lastHtml}
     </div>
     <div class="acc-grid">${cards}</div>
+    ${expectedMonthsTableHtml()}
 
     <div class="block">
       <h3>Правило назначения взноса</h3>
-      <p class="block-sub">Общее для всех взносов — 45 000 ₽ и 5 000 ₽. Проверка выполняется при каждом взносе: деньги кладём частями.</p>
+      <p class="block-sub">Общее для всех взносов — 45 000 ₽ и 5 000 ₽. Проверка выполняется при каждом взносе: деньги кладём частями. Счёт закрывается для новых взносов, когда остаток на конец месяца + месячный план (100 000 ₽) превышают 850 000 ₽.</p>
       <div class="chain">
         <div class="chain-step"><span class="chain-n">1</span><span>→ в <b>«ЗП1»</b>, если после взноса баланс «ЗП1» ≤ 850 000 ₽</span></div>
         <div class="chain-step"><span class="chain-n">2</span><span>иначе → в <b>«ЗП2»</b>, если после взноса баланс «ЗП2» ≤ 850 000 ₽</span></div>
         <div class="chain-step"><span class="chain-n">3</span><span>иначе → в <b>«ЗП3»</b> и далее по мере открытия новых счетов</span></div>
       </div>
-      <div class="today-alloc"><span>Куда пойдёт взнос на сегодняшнюю дату:</span><span>45 000 ₽ → ${fmtAlloc(alloc45)}</span><span>5 000 ₽ → ${fmtAlloc(alloc5)}</span></div>
+      <div class="today-alloc"><span>Ближайший плановый взнос:</span><span>45 000 ₽ → ${fmtPlan(p45)}</span><span>5 000 ₽ → ${fmtPlan(p5)}</span></div>
+      <p class="plan-line">Поток взносов по модели: ${groupsLine}</p>
+    </div>
+
+    <div class="block">
+      <h3>Контрольные суммы для сверки</h3>
+      <p class="block-sub">Все счета суммарно, с капитализацией. Допуск ±2%; если факт ниже ожиданий — проверьте пропущенный взнос или снятие до капитализации.</p>
+      <p class="plan-line">${checkpointsLine}</p>
     </div>
 
     <div class="block">
@@ -1328,14 +1502,8 @@ function markActionDone(key){
   if (!e || isDone(key)) return;
   const rec = { at: new Date().toISOString(), on: TODAY };
   if (e.kind === 'contribution' || e.kind === 'transfer') {
-    const amount = e.kind === 'contribution' ? e.amount : e.savingsAmount;
-    const alloc = allocate(amount, e.date, e.seq, key);
-    if (alloc.needsNew) ensureExtra(alloc.id, alloc.name);
-    rec.account = alloc.id;
-    rec.name = alloc.name;
-    rec.amount = amount;
-    rec.dateKey = e.date;
-    rec.seq = e.seq;
+    const alloc = planAllocation(e);
+    if (alloc) { rec.account = alloc.id; rec.name = alloc.name; rec.amount = alloc.amount; }
   }
   state.done[key] = rec;
   afterDone(key);
@@ -1356,10 +1524,6 @@ function undoDone(key){
   const rec = state.done[key];
   if (!rec) return;
   delete state.done[key];
-  if (rec.account && state.extra.some(a => a.id === rec.account)) {
-    const stillUsed = Object.keys(state.done).some(k => state.done[k] && state.done[k].account === rec.account);
-    if (!stillUsed) state.extra = state.extra.filter(a => a.id !== rec.account);
-  }
   delete state.notified[key];
   state.updatedAt = new Date().toISOString();
   save();

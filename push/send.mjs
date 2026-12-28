@@ -63,14 +63,14 @@ const YEAR_EVENTS = [
   { key: 'vtb-rollover', scope: 'year', date: '2026-12-31', notifyFrom: '2026-12-25', type: 'action', kind: 'vtb', seq: 1, title: 'Вклад ВТБ → накопительный «ВТБ»' },
   { key: 'alpha-rollover', scope: 'year', date: '2027-01-15', notifyFrom: '2027-01-08', type: 'action', kind: 'alpha', seq: 2, title: 'Закрыть вклад Альфы → открыть «ЗП2»' },
   { key: 'zp1-reached', scope: 'year', date: '2027-04-27', notifyFrom: '2027-04-20', type: 'trigger', seq: 3, title: 'Триггер 850: «ЗП1» заполнен' },
-  { key: 'sverka-mortgage', scope: 'year', date: '2027-06-27', notifyFrom: '2027-06-20', type: 'reconciliation', target: 2097700, seq: 4, title: 'Сверка: взнос 2 000 000 ₽ собран' },
+  { key: 'sverka-mortgage', scope: 'year', date: '2027-06-27', notifyFrom: '2027-06-20', type: 'reconciliation', target: 2089000, seq: 4, title: 'Сверка: взнос 2 000 000 ₽ собран' },
   { key: 'deal', scope: 'year', date: '2027-07-26', due: '2027-07-31', notifyFrom: '2027-07-20', type: 'deal', seq: 5, title: 'Окно сделки: 26–31 июля' },
-  { key: 'chk-2027-04-30', scope: 'year', date: '2027-04-30', notifyFrom: '2027-04-25', type: 'reconciliation', target: 1857000, seq: 6 },
-  { key: 'chk-2027-06-30', scope: 'year', date: '2027-06-30', notifyFrom: '2027-06-25', type: 'reconciliation', target: 2098000, seq: 7 },
-  { key: 'chk-2027-07-31', scope: 'year', date: '2027-07-31', notifyFrom: '2027-07-26', type: 'reconciliation', target: 2219000, seq: 8 },
-  { key: 'chk-2027-09-30', scope: 'year', date: '2027-09-30', notifyFrom: '2027-09-25', type: 'reconciliation', target: 2469000, seq: 9 },
-  { key: 'zp3-open', scope: 'year', date: '2027-11-01', notifyFrom: '2027-10-25', type: 'action', kind: 'open-zp3', seq: 10, title: 'Триггер 850: откройте счёт «ЗП3»' },
-  { key: 'chk-2027-12-31', scope: 'year', date: '2027-12-31', notifyFrom: '2027-12-26', type: 'reconciliation', target: 2853000, seq: 11 }
+  { key: 'chk-2027-04-30', scope: 'year', date: '2027-04-30', notifyFrom: '2027-04-25', type: 'reconciliation', target: 1850000, seq: 6 },
+  { key: 'chk-2027-06-30', scope: 'year', date: '2027-06-30', notifyFrom: '2027-06-25', type: 'reconciliation', target: 2089000, seq: 7 },
+  { key: 'chk-2027-07-31', scope: 'year', date: '2027-07-31', notifyFrom: '2027-07-26', type: 'reconciliation', target: 2211000, seq: 8 },
+  { key: 'chk-2027-09-30', scope: 'year', date: '2027-09-30', notifyFrom: '2027-09-25', type: 'reconciliation', target: 2458000, seq: 9 },
+  { key: 'zp3-open', scope: 'year', date: '2027-11-10', notifyFrom: '2027-11-01', type: 'action', kind: 'open-zp3', seq: 10, title: 'Триггер 850: откройте счёт «ЗП3» до 10 ноября' },
+  { key: 'chk-2027-12-31', scope: 'year', date: '2027-12-31', notifyFrom: '2027-12-26', type: 'reconciliation', target: 2838000, seq: 11 }
 ];
 
 function titleOf(e) {
@@ -117,7 +117,7 @@ function pushPayload(e, today) {
   let action;
   if (e.type === 'control') action = 'Внесите фактические траты в приложении — оно подскажет, сколько докинуть.';
   else if (e.type === 'reconciliation') action = 'Введите сумму всех счетов в приложении.';
-  else if (e.type === 'deal') action = 'Снятие со счетов — только после капитализации 26.07. Откройте приложение и отметьте исход сделки.';
+  else if (e.type === 'deal') action = 'Снятие со счетов — только после капитализации 26.06 (или 26.07, если сделка в конце июля). Откройте приложение и отметьте исход сделки.';
   else action = 'Отметьте «Выполнено» в приложении — напоминание снимется.';
   return { title: titleOf(e), body: when.charAt(0).toUpperCase() + when.slice(1) + '. ' + action, tag: 'fincycle-' + e.key, url: './' };
 }
