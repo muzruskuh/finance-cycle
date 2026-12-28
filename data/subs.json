@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "subscriptions": [
+    {
+      "endpoint": "https://web.push.apple.com/QLxPjw9q9D6zxM6l7O1Sc94q1Cp74bsyqbH8_0RaOcgQ76pWo1uclS3RTEzLuUIpQ-MJmQJLJYSVxTxDaQHcQXSLrlmgTQx7MrMXmZ8_GivVi9LDJ4JcG7kE7OgF9sHl0Sen-cjRoMyRhJOnT9ywHEqrWsP2LqHX2ddZVxxO9zo",
+      "keys": {
+        "p256dh": "BM_8DOCsyqS_FDYeE03tLYs7pbEteBwto7JRYXqCwYhtBLJe4qC0iSRKg_XXKZvdT0XJPMI5K80SOpN2ahCOGRc",
+        "auth": "GX9wYWQSR3TxcWmgzKkCOQ"
+      },
+      "addedAt": "2026-12-28T09:51:06.921Z",
+      "ua": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1"
+    }
+  ]
+}
